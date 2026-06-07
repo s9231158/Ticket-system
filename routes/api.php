@@ -15,4 +15,26 @@ Route::middleware('throttle:api')->group(function () {
 Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/user', [AuthController::class, 'me']);
+
+    // 管理員專屬路由
+    Route::middleware('role:admin')->get('/admin/dashboard', function (Request $request) {
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Welcome to the admin dashboard.',
+            'data' => [
+                'user' => $request->user()
+            ]
+        ]);
+    });
+
+    // VIP 與管理員路由
+    Route::middleware('role:vip,admin')->get('/vip/content', function (Request $request) {
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Welcome to the exclusive VIP content room.',
+            'data' => [
+                'user' => $request->user()
+            ]
+        ]);
+    });
 });

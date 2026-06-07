@@ -176,4 +176,116 @@ class AuthApiTest extends TestCase
 
         $profileResponse->assertStatus(401);
     }
+
+    /**
+     * 測試一般會員（預設 role 為 member）無法存取管理員後台。
+     */
+    public function test_member_cannot_access_admin_dashboard(): void
+    {
+        $user = User::create([
+            'name' => 'Member User',
+            'email' => 'member@example.com',
+            'password' => Hash::make('MySecurePassword123!'),
+        ]);
+
+        $token = $user->createToken('test_token')->plainTextToken;
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer ' . $token,
+        ])->getJson('/api/admin/dashboard');
+
+        $response->assertStatus(403)
+            ->assertJson([
+                'status' => 'error',
+                'message' => 'Forbidden: You do not have the required permissions.'
+            ]);
+    }
+
+    /**
+     * 測試管理員（role 為 admin）可存取管理員後台。
+     */
+    public function test_admin_can_access_admin_dashboard(): void
+    {
+        $user = User::create([
+            'name' => 'Admin User',
+            'email' => 'admin@example.com',
+            'password' => Hash::make('MySecurePassword123!'),
+        ]);
+        $user->role = 'admin';
+        $user->save();
+
+        $token = $user->createToken('test_token')->plainTextToken;
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer ' . $token,
+        ])->getJson('/api/admin/dashboard');
+
+        $response->assertStatus(200)
+            ->assertJsonStructure(['status', 'message', 'data' => ['user']]);
+    }
+
+    /**
+     * 測試一般會員無法存取 VIP 內容。
+     */
+    public function test_member_cannot_access_vip_content(): void
+    {
+        $user = User::create([
+            'name' => 'Member User',
+            'email' => 'member2@example.com',
+            'password' => Hash::make('MySecurePassword123!'),
+        ]);
+
+        $token = $user->createToken('test_token')->plainTextToken;
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer ' . $token,
+        ])->getJson('/api/vip/content');
+
+        $response->assertStatus(403);
+    }
+
+    /**
+     * 測試 VIP 使用者（role 為 vip）可存取 VIP 內容。
+     */
+    public function test_vip_can_access_vip_content(): void
+    {
+        $user = User::create([
+            'name' => 'VIP User',
+            'email' => 'vip@example.com',
+            'password' => Hash::make('MySecurePassword123!'),
+        ]);
+        $user->role = 'vip';
+        $user->save();
+
+        $token = $user->createToken('test_token')->plainTextToken;
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer ' . $token,
+        ])->getJson('/api/vip/content');
+
+        $response->assertStatus(200)
+            ->assertJsonStructure(['status', 'message', 'data' => ['user']]);
+    }
+
+    /**
+     * 測試管理員亦可存取 VIP 內容。
+     */
+    public function test_admin_can_access_vip_content(): void
+    {
+        $user = User::create([
+            'name' => 'Admin User',
+            'email' => 'admin2@example.com',
+            'password' => Hash::make('MySecurePassword123!'),
+        ]);
+        $user->role = 'admin';
+        $user->save();
+
+        $token = $user->createToken('test_token')->plainTextToken;
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer ' . $token,
+        ])->getJson('/api/vip/content');
+
+        $response->assertStatus(200);
+    }
 }
