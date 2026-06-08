@@ -38,5 +38,11 @@ class AppServiceProvider extends ServiceProvider
                 ]
             );
         });
+
+        // 自訂密碼重設的連結格式，使其指向前端頁面 (帶上 token 與 email 參數)
+        \Illuminate\Auth\Notifications\ResetPassword::createUrlUsing(function ($user, string $token) {
+            $frontendUrl = env('FRONTEND_URL', 'http://localhost');
+            return $frontendUrl . '/reset-password?token=' . $token . '&email=' . urlencode($user->getEmailForPasswordReset());
+        });
     }
 }

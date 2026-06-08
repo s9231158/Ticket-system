@@ -205,4 +205,101 @@ class AuthController extends Controller
             'message' => 'Verification link sent successfully'
         ], 200);
     }
+
+    /**
+     * 忘記密碼 - 發送密碼重設連結信件
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function forgotPassword(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'email' => ['required', 'string', 'email', 'exists:users'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed',
+                'errors' => $validator->errors()
+            ], 422);
+        }
+
+        // 使用 Laravel 內建的 PasswordBroker 寄送重設信
+        $status = \Illuminate\Support\Facades\Password::broker()->sendResetLink(
+            $request->only('email')
+        );
+
+        if ($status === \Illuminate\Support\Facades\Password::RESET_LINK_SENT) {
+            return response()->json([
+                'status' => 'success',
+                'message' => __($status)
+            ], 200);
+        }
+
+        return response()->json([
+            'status' => 'error',
+            'message' => __($status)
+        ], 400);
+    }
+
+    /**
+     * 重設密碼 - 接收 Token 並更新密碼
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function resetPassword(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'token' => ['required', 'string'],
+            'email' => ['required', 'string', 'email'],
+            'password' => [
+                'required',
+                'string',
+                Password::min(12), // 密碼長度最少 12 位元限制
+                'confirmed'
+            ],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed',
+                'errors' => $validator->errors()
+            ], 422);
+        }
+
+        // 執行密碼重設
+        $status = \Illuminate\Support\Facades\Password::broker()->reset(
+            $request->only('email', 'password', 'password_confirmation', 'token'),
+            function ($user, string $password) {
+                // 更新使用者密碼並儲存
+                $user->forceFill([
+                    'password' => Hash::make($password)
+                ])->setRememberToken(\Illuminate\Support\Str::random(60));
+
+                $user->save();
+
+                // 觸發密碼重設事件
+                event(new \Illuminate\Auth\Events\PasswordReset($user));
+
+                // 安全機制：密碼變更後廢除該使用者的所有 API Token，強迫所有裝置重新登入
+                $user->tokens()->delete();
+            }
+        );
+
+        if ($status === \Illuminate\Support\Facades\Password::PASSWORD_RESET) {
+            return response()->json([
+                'status' => 'success',
+                'message' => __($status)
+            ], 200);
+        }
+
+        return response()->json([
+            'status' => 'error',
+            'message' => __($status)
+        ], 400);
+    }
 }

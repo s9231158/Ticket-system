@@ -14,6 +14,14 @@ Route::middleware('throttle:api')->group(function () {
     Route::get('/email/verify/{id}/{hash}', [AuthController::class, 'verifyEmail'])
         ->middleware(['signed', 'throttle:6,1'])
         ->name('verification.verify');
+
+    // 忘記密碼與重設密碼路由 (套用節流防護)
+    Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])
+        ->middleware('throttle:6,1')
+        ->name('password.email');
+    Route::post('/reset-password', [AuthController::class, 'resetPassword'])
+        ->middleware('throttle:6,1')
+        ->name('password.update');
 });
 
 // 認證路由 (需通過 Sanctum 驗證且同樣受 Rate Limiting 保護)

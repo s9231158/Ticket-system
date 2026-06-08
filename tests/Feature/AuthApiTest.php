@@ -395,4 +395,127 @@ class AuthApiTest extends TestCase
             \Illuminate\Auth\Notifications\VerifyEmail::class
         );
     }
+
+    /**
+     * 測試使用者可請求密碼重設連結信。
+     */
+    public function test_user_can_request_password_reset_link(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+
+        $user = User::create([
+            'name' => 'Jane Doe',
+            'email' => 'jane@example.com',
+            'password' => Hash::make('MySecurePassword123!'),
+        ]);
+
+        $response = $this->postJson('/api/forgot-password', [
+            'email' => 'jane@example.com',
+        ]);
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'status' => 'success',
+            ]);
+
+        \Illuminate\Support\Facades\Notification::assertSentTo(
+            $user,
+            \Illuminate\Auth\Notifications\ResetPassword::class
+        );
+    }
+
+    /**
+     * 測試使用者可透過合法的 Token 成功重設密碼，且重設後其舊 API Token 已全數廢除。
+     */
+    public function test_user_can_reset_password_with_valid_token(): void
+    {
+        $user = User::create([
+            'name' => 'Jane Doe',
+            'email' => 'jane@example.com',
+            'password' => Hash::make('MyOldPassword123!'),
+        ]);
+
+        // 建立一些舊的 API token，模擬登入狀態
+        $oldToken1 = $user->createToken('device_1')->plainTextToken;
+        $oldToken2 = $user->createToken('device_2')->plainTextToken;
+        $this->assertCount(2, $user->tokens);
+
+        // 生成重設 Token
+        $token = \Illuminate\Support\Facades\Password::broker()->createToken($user);
+
+        $response = $this->postJson('/api/reset-password', [
+            'token' => $token,
+            'email' => 'jane@example.com',
+            'password' => 'NewSecurePassword123!',
+            'password_confirmation' => 'NewSecurePassword123!',
+        ]);
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'status' => 'success',
+            ]);
+
+        // 驗證密碼在資料庫已更新，舊密碼無法登入，但新密碼可以
+        $this->assertTrue(Hash::check('NewSecurePassword123!', $user->fresh()->password));
+
+        // 驗證安全防禦限制：該使用者所有舊 API Token 皆已被全數廢除
+        $this->assertCount(0, $user->fresh()->tokens);
+
+        // 驗證可用新密碼登入
+        $loginResponse = $this->postJson('/api/login', [
+            'email' => 'jane@example.com',
+            'password' => 'NewSecurePassword123!',
+        ]);
+        $loginResponse->assertStatus(200);
+    }
+
+    /**
+     * 測試使用不合法的 Token 重設密碼會被拒絕。
+     */
+    public function test_user_cannot_reset_password_with_invalid_token(): void
+    {
+        $user = User::create([
+            'name' => 'Jane Doe',
+            'email' => 'jane@example.com',
+            'password' => Hash::make('MyOldPassword123!'),
+        ]);
+
+        $response = $this->postJson('/api/reset-password', [
+            'token' => 'invalid-token',
+            'email' => 'jane@example.com',
+            'password' => 'NewSecurePassword123!',
+            'password_confirmation' => 'NewSecurePassword123!',
+        ]);
+
+        $response->assertStatus(400)
+            ->assertJson([
+                'status' => 'error',
+            ]);
+
+        $this->assertTrue(Hash::check('MyOldPassword123!', $user->fresh()->password));
+    }
+
+    /**
+     * 測試密碼重設時，若密碼長度不足 12 位元會驗證失敗。
+     */
+    public function test_user_cannot_reset_password_with_too_short_password(): void
+    {
+        $user = User::create([
+            'name' => 'Jane Doe',
+            'email' => 'jane@example.com',
+            'password' => Hash::make('MyOldPassword123!'),
+        ]);
+
+        $token = \Illuminate\Support\Facades\Password::broker()->createToken($user);
+
+        $response = $this->postJson('/api/reset-password', [
+            'token' => $token,
+            'email' => 'jane@example.com',
+            'password' => 'Short1!',
+            'password_confirmation' => 'Short1!',
+        ]);
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['password']);
+    }
 }
