@@ -288,4 +288,111 @@ class AuthApiTest extends TestCase
 
         $response->assertStatus(200);
     }
+
+    /**
+     * 測試使用者註冊後，會觸發發送驗證信通知。
+     */
+    public function test_user_receives_verification_email_upon_registration(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+
+        $this->postJson('/api/register', [
+            'name' => 'Verify User',
+            'email' => 'verify@example.com',
+            'password' => 'SecurePassword123!',
+            'password_confirmation' => 'SecurePassword123!',
+        ]);
+
+        $user = User::where('email', 'verify@example.com')->first();
+
+        \Illuminate\Support\Facades\Notification::assertSentTo(
+            $user,
+            \Illuminate\Auth\Notifications\VerifyEmail::class
+        );
+    }
+
+    /**
+     * 測試使用有效的安全簽章 URL 可成功驗證信箱。
+     */
+    public function test_user_can_verify_email_with_valid_signed_url(): void
+    {
+        $user = User::create([
+            'name' => 'Verify User',
+            'email' => 'verify@example.com',
+            'password' => Hash::make('MySecurePassword123!'),
+        ]);
+
+        $this->assertNull($user->email_verified_at);
+
+        // 產生安全簽章驗證連結 (我們在 AppServiceProvider 內有自訂)
+        $verificationUrl = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+            'verification.verify',
+            now()->addMinutes(60),
+            [
+                'id' => $user->id,
+                'hash' => sha1($user->email),
+            ]
+        );
+
+        $response = $this->getJson($verificationUrl);
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'status' => 'success',
+                'message' => 'Email verified successfully'
+            ]);
+
+        $this->assertNotNull($user->fresh()->email_verified_at);
+    }
+
+    /**
+     * 測試使用無效的安全簽章 URL 會被拒絕驗證。
+     */
+    public function test_user_cannot_verify_email_with_invalid_signature(): void
+    {
+        $user = User::create([
+            'name' => 'Verify User',
+            'email' => 'verify@example.com',
+            'password' => Hash::make('MySecurePassword123!'),
+        ]);
+
+        // 手動構造一個不合法的連結 (少簽章參數或是簽章參數錯誤)
+        $invalidUrl = "/api/email/verify/{$user->id}/" . sha1($user->email);
+
+        $response = $this->getJson($invalidUrl);
+
+        // 簽章無效應回傳 403 Forbidden 錯誤
+        $response->assertStatus(403);
+    }
+
+    /**
+     * 測試重新發送信箱驗證通知。
+     */
+    public function test_user_can_resend_verification_notification(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+
+        $user = User::create([
+            'name' => 'Verify User',
+            'email' => 'verify@example.com',
+            'password' => Hash::make('MySecurePassword123!'),
+        ]);
+
+        $token = $user->createToken('test_token')->plainTextToken;
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer ' . $token,
+        ])->postJson('/api/email/verification-notification');
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'status' => 'success',
+                'message' => 'Verification link sent successfully'
+            ]);
+
+        \Illuminate\Support\Facades\Notification::assertSentTo(
+            $user,
+            \Illuminate\Auth\Notifications\VerifyEmail::class
+        );
+    }
 }

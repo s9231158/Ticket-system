@@ -45,6 +45,9 @@ class AuthController extends Controller
             'password' => Hash::make($request->password),
         ]);
 
+        // 觸發註冊事件以發送電子信箱驗證通知
+        event(new \Illuminate\Auth\Events\Registered($user));
+
         // 產生 API Token
         $token = $user->createToken('auth_token')->plainTextToken;
 
@@ -136,6 +139,70 @@ class AuthController extends Controller
         return response()->json([
             'status' => 'success',
             'data' => $request->user()
+        ], 200);
+    }
+
+    /**
+     * 驗證電子信箱
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  mixed  $id
+     * @param  string  $hash
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function verifyEmail(Request $request, $id, $hash)
+    {
+        $user = User::findOrFail($id);
+
+        // 驗證 hash 的正確性 (雜湊防篡改)
+        if (!hash_equals((string) $hash, sha1($user->getEmailForVerification()))) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Invalid verification link'
+            ], 400);
+        }
+
+        // 檢查是否已完成驗證
+        if ($user->hasVerifiedEmail()) {
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Email already verified'
+            ], 200);
+        }
+
+        // 標記為已驗證
+        if ($user->markEmailAsVerified()) {
+            event(new \Illuminate\Auth\Events\Verified($user));
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Email verified successfully'
+        ], 200);
+    }
+
+    /**
+     * 重新發送驗證信
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function resendVerificationNotification(Request $request)
+    {
+        $user = $request->user();
+
+        if ($user->hasVerifiedEmail()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Email already verified'
+            ], 400);
+        }
+
+        $user->sendEmailVerificationNotification();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Verification link sent successfully'
         ], 200);
     }
 }

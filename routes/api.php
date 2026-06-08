@@ -9,12 +9,22 @@ use App\Http\Controllers\Api\AuthController;
 Route::middleware('throttle:api')->group(function () {
     Route::post('/register', [AuthController::class, 'register']);
     Route::post('/login', [AuthController::class, 'login']);
+    
+    // 信箱驗證路由 (套用 signed 與節流，限制 1 分鐘最多 6 次)
+    Route::get('/email/verify/{id}/{hash}', [AuthController::class, 'verifyEmail'])
+        ->middleware(['signed', 'throttle:6,1'])
+        ->name('verification.verify');
 });
 
 // 認證路由 (需通過 Sanctum 驗證且同樣受 Rate Limiting 保護)
 Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/user', [AuthController::class, 'me']);
+
+    // 重新發送驗證信 (限制 1 分鐘最多 6 次)
+    Route::post('/email/verification-notification', [AuthController::class, 'resendVerificationNotification'])
+        ->middleware('throttle:6,1')
+        ->name('verification.send');
 
     // 管理員專屬路由
     Route::middleware('role:admin')->get('/admin/dashboard', function (Request $request) {
