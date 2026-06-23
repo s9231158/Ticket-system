@@ -34,6 +34,11 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
         ->middleware('throttle:6,1')
         ->name('verification.send');
 
+    // 搶票系統路由
+    Route::post('/tickets/init', [\App\Http\Controllers\Api\TicketController::class, 'initInventory']);
+    Route::post('/tickets/{id}/grab', [\App\Http\Controllers\Api\TicketController::class, 'grab'])
+        ->middleware('throttle.redis');
+
     // 管理員專屬路由
     Route::middleware('role:admin')->get('/admin/dashboard', function (Request $request) {
         return response()->json([

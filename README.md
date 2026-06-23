@@ -1,58 +1,85 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Laravel API 會員認證與授權系統
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+本專案是一個基於 Laravel 13 的後端會員系統，提供完整的身份認證 (Authentication)、角色授權控制 (Authorization)、安全信箱驗證與安全密碼重設功能。
 
-## About Laravel
+---
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## 主要功能與實作方法
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+### 1. 身份認證 (Authentication)
+* **實作方法**：使用 **Laravel Sanctum** 作為 API Token 認證。
+* **API 端點**：
+  * `POST /api/register`：會員註冊。
+  * `POST /api/login`：會員登入。
+  * `POST /api/logout`：會員登出（廢除當前請求的 API Token）。
+  * `GET /api/user`：取得目前登入的使用者資訊。
+* **安全防護**：
+  * **密碼強度**：註冊密碼至少需達到 12 位元（使用 `Password::min(12)` 驗證）。
+  * **防列舉攻擊 (Account Enumeration)**：登入驗證失敗時，不論是帳號不存在還是密碼錯誤，皆回傳相同且模糊的錯誤訊息 (`Invalid email or password`)，以避免攻擊者探測現有帳號。
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+### 2. 權限與授權控制 (Authorization)
+* **角色層級**：一般會員 (`member`)、VIP (`vip`) 與管理員 (`admin`)。
+* **實作方法**：
+  * **資料庫結構**：於 `users` 資料表加入 `role` 欄位（預設為 `'member'`）。
+  * **防提權漏洞 (Privilege Escalation)**：`role` 欄位刻意排除在 User 模型的 `$fillable` (Mass Assignment) 之外，禁止透過外部參數直接寫入或竄改角色。
+  * **自訂中介軟體 (Middleware)**：實作 `CheckRole` 中介軟體，並在 `bootstrap/app.php` 中註冊別名為 `role`。支援傳入單一或多個角色進行過濾。若使用者角色不符，API 將直接攔截並回傳 `403 Forbidden` 的 JSON 格式回應。
+  * **受保護路由**：
+    * `GET /api/admin/dashboard`：套用 `role:admin`，限管理員存取。
+    * `GET /api/vip/content`：套用 `role:vip,admin`，限 VIP 與管理員存取。
 
-## Learning Laravel
+### 3. 信箱安全簽章驗證 (Email Verification)
+* **實作方法**：
+  * **模型實作**：`User` 模型實作 `MustVerifyEmail` 介面。
+  * **自動發送**：註冊成功時觸發 `Registered` 事件，系統會自動發送驗證通知信。
+  * **客製化連結**：在 `AppServiceProvider` 中使用 `VerifyEmail::createUrlUsing()` 重新定義驗證 URL 格式，使其指向我們後端的 API 端點，而非預設網頁。
+  * **安全簽章 URL**：使用 `URL::temporarySignedRoute()` 產生存期 60 分鐘的臨時安全簽章。
+* **API 端點**：
+  * `GET /api/email/verify/{id}/{hash}`：信箱驗證。套用 `signed` 中介軟體以驗證 URL 簽章是否被竄改或過期。
+  * `POST /api/email/verification-notification`：供未驗證用戶手動重新發送驗證信。
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+### 4. 忘記密碼與密碼重設 (Password Reset)
+* **實作方法**：
+  * **連結客製化**：在 `AppServiceProvider` 中使用 `ResetPassword::createUrlUsing()` 自訂重設連結格式，使其帶有 `token` 與 `email` 參數指向前端的重設密碼頁面（可透過 `.env` 中的 `FRONTEND_URL` 修改主機網址）。
+  * **密碼變更與安全機制**：
+    * 重設密碼同樣要求強度限制（最少 12 位元）。
+    * 重設成功後，**自動廢除該使用者所有的 API Token**，將其於所有裝置強行登出（Force Logout），以防止在帳號遭竊時，已被竊取的 Token 繼續保持登入狀態。
+* **API 端點**：
+  * `POST /api/forgot-password`：忘記密碼，發送重設密碼通知。
+  * `POST /api/reset-password`：提交新密碼進行重設。
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+### 5. API 速率限制 (Rate Limiting / Throttling)
+* **實作方法**：
+  * 於 `AppServiceProvider` 中註冊 `api` 節流器，限制每分鐘最多 60 次請求。
+  * 針對敏感操作（如信箱驗證、重新發送驗證信、忘記密碼、重設密碼），額外套用 `throttle:6,1` 中介軟體，限制每分鐘最多 6 次嘗試，以強化抗暴力破解及防範發信被濫用之能力。
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+---
 
-## Agentic Development
+## 測試與驗證
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+本專案附帶完整的 Feature 測試案例，涵蓋了註冊、登入、登出、角色存取權限、信箱簽章驗證、以及密碼重設安全機制等所有場景。
 
-```bash
-composer require laravel/boost --dev
+* **測試檔案**：[AuthApiTest.php](file:///home/s9231158/laravel-13/tests/Feature/AuthApiTest.php)
+* **執行測試指令**：
+  ```bash
+  ./vendor/bin/sail artisan test
+  ```
+* **測試通過結果**：
+  * 測試案例總數：22
+  * 斷言數量：71
+  * 結果：全部通過 (Passed)
 
-php artisan boost:install
-```
+---
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+## 開發環境配置
 
-## Contributing
-
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
-
-## Code of Conduct
-
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+本專案使用 Laravel Sail 建立 Docker 開發環境。
+1. **本機啟動服務**：
+   ```bash
+   ./vendor/bin/sail up -d
+   ```
+2. **執行資料庫遷移**：
+   ```bash
+   ./vendor/bin/sail php artisan migrate
+   ```
+3. **查看發出的驗證信/重設信**：
+   專案在開發環境中使用 Mailpit。您可以開啟瀏覽器訪問 `http://localhost:8025` 以在 Mailpit 的收件匣中即時預覽與測試寄出的所有通知信件。
